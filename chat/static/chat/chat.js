@@ -63,7 +63,6 @@
         scrollToBottom();
       }
     } catch (error) {
-      // Réseau temporairement indisponible : on réessaiera au prochain cycle
     }
   }
 
