@@ -1,0 +1,58 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dardacha — Conversation</title>
+<link rel="stylesheet" href="{% static 'chat/style.css' %}">
+</head>
+<body>
+<div class="app" id="app"
+data-csrf="{{ csrf_token }}"
+data-me="{{ user_name }}"
+data-url-list="{% url 'list_messages' %}"
+data-url-send="{% url 'send_message' %}"
+data-url-edit="{% url 'edit_message' 0 %}"
+data-url-delete="{% url 'delete_message' 0 %}"
+data-url-home="{% url 'index' %}">
+<aside class="sidebar">
+<div class="brand">
+<div class="logo">D</div>
+<div>
+<div class="brand-name">Dardacha</div>
+<div class="brand-sub">دردشة</div>
+</div>
+</div>
+<div class="side-title">VOUS ÊTES</div>
+<div class="me-card">
+<div class="avatar me" id="me-avatar"></div>
+<div>
+<div class="me-name">{{ user_name }}</div>
+<a class="change-name" href="{% url 'leave' %}">Changer de nom</a>
+</div>
+</div>
+<p class="side-note">Pas de compte : on saisit juste son nom.</p>
+<div class="side-title">DANS LA CONVERSATION</div>
+<ul class="people" id="people"></ul>
+</aside>
+<main class="main">
+<header class="chat-header">
+<div class="avatars" id="header-avatars"></div>
+<div>
+<div class="chat-title" id="chat-title">{{ user_name }}</div>
+<div class="chat-sub">Conversation à deux</div>
+</div>
+<div class="status" id="status">Actualisé il y a 0 s</div>
+</header>
+<div class="messages" id="messages"></div>
+<form class="composer" id="composer" autocomplete="off">
+<input type="text" id="input" placeholder="Écrire un message" maxlength="2000">
+<span class="hint">Entrée pour envoyer</span>
+<button type="submit" class="send" title="Envoyer">&#10148;</button>
+</form>
+</main>
+</div>
+<script src="{% static 'chat/chat.js' %}"></script>
+</body>
+</html>

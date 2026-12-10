@@ -1,0 +1,21 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dardacha</title>
+<link rel="stylesheet" href="{% static 'chat/style.css' %}">
+</head>
+<body class="login-page">
+<form method="post" class="login-card">
+{% csrf_token %}
+<div class="logo">D</div>
+<h1>Dardacha</h1>
+<p>Pas de compte : saisis juste ton nom.</p>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<input type="text" name="name" placeholder="Ton nom" maxlength="50" required autofocus>
+<button type="submit">Entrer dans la conversation</button>
+</form>
+</body>
+</html>
