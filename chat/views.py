@@ -1,4 +1,5 @@
 import json
+import secrets
 import uuid
 
 from django.http import JsonResponse
@@ -6,15 +7,18 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
-from .models import Message
+from .models import Message, Room
 
 MAX_LENGTH = 2000
+CODE_LENGTH = 6
+# Alphabet sans caractères ambigus (pas de 0/O, 1/I)
+CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 
 # ---------- Fonctions utilitaires ----------
 
 def get_identity(request):
-    """Renvoie (id, nom) de la personne, ou (None, None) si elle n'a pas saisi son nom."""
+    """Renvoie (id, nom) de la personne, ou (None, None)."""
     user_id = request.session.get("user_id")
     user_name = request.session.get("user_name")
     if user_id and user_name:
@@ -22,8 +26,28 @@ def get_identity(request):
     return None, None
 
 
+def get_current_room(request, user_id):
+    """Salon privé actuel de la personne, ou None (= salon général)."""
+    code = request.session.get("room_code")
+    if not code:
+        return None
+    room = Room.objects.filter(code=code).first()
+    # Sécurité : la personne doit réellement faire partie du salon
+    if room is None or user_id not in (room.host_id, room.guest_id):
+        request.session.pop("room_code", None)
+        return None
+    return room
+
+
+def new_code():
+    """Génère un code unique de 6 caractères."""
+    while True:
+        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
+        if not Room.objects.filter(code=code).exists():
+            return code
+
+
 def read_json(request):
-    """Lit le corps de la requête (JSON envoyé par JavaScript)."""
     try:
         return json.loads(request.body)
     except (json.JSONDecodeError, UnicodeDecodeError):
@@ -31,20 +55,29 @@ def read_json(request):
 
 
 def serialize(message, user_id):
-    """Transforme un message en dictionnaire prêt à être envoyé en JSON.
-    On n'envoie JAMAIS author_id : seulement is_mine."""
-    return {
+    """Message -> dictionnaire JSON. On n'envoie JAMAIS author_id ni le texte d'un message supprimé."""
+    data = {
         "id": message.id,
         "author_name": message.author_name,
-        "content": message.content,
         "time": timezone.localtime(message.created_at).strftime("%H:%M"),
-        "edited": message.is_edited,
         "is_mine": message.author_id == user_id,
+        "deleted": message.is_deleted,
     }
+    if message.is_deleted:
+        data["content"] = ""
+        data["edited"] = False
+        data["deleted_at"] = (
+            timezone.localtime(message.deleted_at).strftime("%d/%m/%Y %H:%M")
+            if message.deleted_at else ""
+        )
+    else:
+        data["content"] = message.content
+        data["edited"] = message.is_edited
+        data["deleted_at"] = ""
+    return data
 
 
 def clean_content(request):
-    """Récupère et vérifie le texte d'un message. Renvoie (texte, erreur)."""
     content = str(read_json(request).get("content", "")).strip()
     if not content:
         return None, "Le message est vide."
@@ -56,7 +89,6 @@ def clean_content(request):
 # ---------- Pages HTML ----------
 
 def index(request):
-    """Page d'accueil : saisie du nom."""
     user_id, _ = get_identity(request)
     if user_id:
         return redirect("chat")
@@ -75,7 +107,6 @@ def index(request):
 
 
 def chat_page(request):
-    """Page de conversation (réservée aux personnes qui ont saisi un nom)."""
     user_id, user_name = get_identity(request)
     if not user_id:
         return redirect("index")
@@ -83,12 +114,11 @@ def chat_page(request):
 
 
 def leave(request):
-    """Efface l'identité : la personne pourra choisir un autre nom."""
     request.session.flush()
     return redirect("index")
 
 
-# ---------- API (réponses JSON) ----------
+# ---------- API : messages ----------
 
 @require_GET
 def list_messages(request):
@@ -96,9 +126,16 @@ def list_messages(request):
     if not user_id:
         return JsonResponse({"error": "Non identifié."}, status=401)
 
-    messages = Message.objects.all()
+    room = get_current_room(request, user_id)
+    messages = Message.objects.filter(room=room)  # room=None -> salon général
+
+    room_info = None
+    if room:
+        room_info = {"code": room.code, "waiting": not room.guest_id}
+
     return JsonResponse({
         "me": user_name,
+        "room": room_info,
         "messages": [serialize(m, user_id) for m in messages],
     })
 
@@ -114,6 +151,7 @@ def send_message(request):
         return JsonResponse({"error": error}, status=400)
 
     message = Message.objects.create(
+        room=get_current_room(request, user_id),
         author_name=user_name,
         author_id=user_id,
         content=content,
@@ -129,9 +167,10 @@ def edit_message(request, message_id):
 
     message = get_object_or_404(Message, id=message_id)
 
-    # Vérification côté serveur : seule l'auteure peut modifier
     if message.author_id != user_id:
         return JsonResponse({"error": "Ce message n'est pas le tien."}, status=403)
+    if message.is_deleted:
+        return JsonResponse({"error": "Ce message a été supprimé."}, status=400)
 
     content, error = clean_content(request)
     if error:
@@ -151,9 +190,62 @@ def delete_message(request, message_id):
 
     message = get_object_or_404(Message, id=message_id)
 
-    # Vérification côté serveur : seule l'auteure peut supprimer
     if message.author_id != user_id:
         return JsonResponse({"error": "Ce message n'est pas le tien."}, status=403)
 
-    message.delete()
+    # Suppression "douce" : on garde la ligne, on note la date, on vide le texte
+    if not message.is_deleted:
+        message.is_deleted = True
+        message.deleted_at = timezone.now()
+        message.content = ""
+        message.save()
+    return JsonResponse({"ok": True})
+
+
+# ---------- API : salons privés ----------
+
+@require_POST
+def host_room(request):
+    """Héberger : crée un salon et renvoie son code."""
+    user_id, _ = get_identity(request)
+    if not user_id:
+        return JsonResponse({"error": "Non identifié."}, status=401)
+
+    # Si la personne héberge déjà un salon encore vide, on le réutilise
+    room = Room.objects.filter(host_id=user_id, guest_id="").first()
+    if room is None:
+        room = Room.objects.create(code=new_code(), host_id=user_id)
+
+    request.session["room_code"] = room.code
+    return JsonResponse({"code": room.code})
+
+
+@require_POST
+def join_room(request):
+    """Rejoindre : entre dans un salon grâce à son code."""
+    user_id, _ = get_identity(request)
+    if not user_id:
+        return JsonResponse({"error": "Non identifié."}, status=401)
+
+    code = str(read_json(request).get("code", "")).strip().upper()
+    room = Room.objects.filter(code=code).first()
+    if room is None:
+        return JsonResponse({"error": "Code inconnu."}, status=404)
+
+    if user_id in (room.host_id, room.guest_id):
+        pass  # la personne fait déjà partie du salon
+    elif not room.guest_id:
+        room.guest_id = user_id
+        room.save()
+    else:
+        return JsonResponse({"error": "Cette discussion est déjà complète."}, status=403)
+
+    request.session["room_code"] = room.code
+    return JsonResponse({"code": room.code})
+
+
+@require_POST
+def leave_room(request):
+    """Retour au salon général."""
+    request.session.pop("room_code", None)
     return JsonResponse({"ok": True})
