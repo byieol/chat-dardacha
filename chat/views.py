@@ -1,6 +1,7 @@
 import json
-import secrets
+import time
 import uuid
+import secrets
 
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -10,6 +11,35 @@ from django.views.decorators.http import require_GET, require_POST
 from .models import Message, Room
 
 MAX_LENGTH = 2000
+# Présence : qui est actif en ce moment (gardé en mémoire par le serveur)
+PRESENCE = {}
+PRESENCE_TIMEOUT = 30  # secondes sans nouvelle = la personne n'est plus "en ligne"
+
+
+def touch_presence(user_id, user_name, room):
+    """Note que cette personne vient d'être vue."""
+    now = time.time()
+    PRESENCE[user_id] = {
+        "name": user_name,
+        "room": room.code if room else None,
+        "seen": now,
+    }
+    # Nettoyage des très anciennes entrées
+    for uid, p in list(PRESENCE.items()):
+        if now - p["seen"] > PRESENCE_TIMEOUT * 10:
+            PRESENCE.pop(uid, None)
+
+
+def online_others(user_id, room):
+    """Noms des AUTRES personnes actives dans le même salon."""
+    now = time.time()
+    code = room.code if room else None
+    names = [
+        p["name"]
+        for uid, p in list(PRESENCE.items())
+        if uid != user_id and p["room"] == code and now - p["seen"] <= PRESENCE_TIMEOUT
+    ]
+    return sorted(names, key=str.lower)
 CODE_LENGTH = 6
 # Alphabet sans caractères ambigus (pas de 0/O, 1/I)
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -127,6 +157,7 @@ def list_messages(request):
         return JsonResponse({"error": "Non identifié."}, status=401)
 
     room = get_current_room(request, user_id)
+    touch_presence(user_id, user_name, room)
     messages = Message.objects.filter(room=room)  # room=None -> salon général
 
     room_info = None
@@ -136,9 +167,9 @@ def list_messages(request):
     return JsonResponse({
         "me": user_name,
         "room": room_info,
+        "others": online_others(user_id, room),
         "messages": [serialize(m, user_id) for m in messages],
     })
-
 
 @require_POST
 def send_message(request):

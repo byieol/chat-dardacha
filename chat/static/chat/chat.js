@@ -27,6 +27,7 @@
     const chatSub = document.getElementById("chat-sub");
 
     let messages = [];
+    let others = [];          // noms des autres personnes actives en ce moment
     let currentRoom = null;   // {code, waiting} ou null (salon général)
     let lastSignature = "";
     let lastUpdate = Date.now();
@@ -66,10 +67,11 @@
             }
             const data = await response.json();
             lastUpdate = Date.now();
-            const signature = JSON.stringify([data.room, data.messages]);
+            const signature = JSON.stringify([data.room, data.others, data.messages]);
             if (signature !== lastSignature) {
                 lastSignature = signature;
                 messages = data.messages;
+                others = data.others || [];
                 currentRoom = data.room;
                 render(forceScroll);
             } else if (forceScroll) {
@@ -80,7 +82,6 @@
         }
     }
 
-    // Après un changement de salon, on repart de zéro
     function resetAndRefresh() {
         editingId = null;
         lastSignature = "";
@@ -103,14 +104,6 @@
         return el;
     }
 
-    function otherNames() {
-        const names = [];
-        messages.forEach((m) => {
-            if (!m.is_mine && !names.includes(m.author_name)) names.push(m.author_name);
-        });
-        return names;
-    }
-
     function renderRoomInfo() {
         if (currentRoom) {
             chatSub.textContent =
@@ -124,8 +117,6 @@
     }
 
     function renderSidebarAndHeader() {
-        const others = otherNames();
-
         document.getElementById("me-avatar").textContent = initial(me);
 
         const people = document.getElementById("people");
@@ -169,7 +160,7 @@
         author.textContent = m.author_name;
         bubble.appendChild(author);
 
-        // ----- Message supprimé : on affiche une mention, sans le texte -----
+        // ----- Message supprimé : une mention, sans le texte -----
         if (m.deleted) {
             const text = document.createElement("div");
             text.className = "text";
